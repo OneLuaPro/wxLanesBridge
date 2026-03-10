@@ -52,7 +52,7 @@ SOFTWARE.
 
 #include <lua.hpp>
 #include <wx/wx.h>
-#define _VERSION "wxLanesBridge 1.0"
+#define _VERSION "wxLanesBridge 1.0.1"
 wxEventType s_defaultEventID = wxID_ANY;
 
 /**
