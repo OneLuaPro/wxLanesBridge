@@ -36,10 +36,21 @@
 # cmake --install . --config Release
 # 
 # Available architectures (-A ...) are: Win32, x64, ARM, ARM64
+#
+# Basic instructions for out-of-source build on Linux (gcc or clang)
+# ------------------------------------------------------------------
+# Needs Lua from https://github.com/OneLuaPro/lua, here in $HOME/lua-5.5, and the
+# wxWidgets which wxLua uses, shared or static. The script wx-config tells where
+# it is and how to link it. For another one than that of the system add
+# -DwxWidgets_CONFIG_EXECUTABLE=<prefix>/bin/wx-config
+# mkdir build && cd build
+# cmake .. -DLUA_HINTS=$HOME/lua-5.5 -DCMAKE_INSTALL_PREFIX=$HOME/lua-5.5
+# cmake --build .
+# cmake --install .
 
 # ------------------------------------------------------------------------------
 # General definitions
-cmake_minimum_required(VERSION 3.31 FATAL_ERROR)
+cmake_minimum_required(VERSION 3.23...3.31 FATAL_ERROR)
 
 # ------------------------------------------------------------------------------
 # find liblua installation and version info
@@ -83,7 +94,9 @@ endif()
 string(TOUPPER ${CMAKE_BUILD_TYPE} CMAKE_BUILD_TYPE_UC)
 
 # ------------------------------------------------------------------------------
-# Setup GNU-alike installatin directories
+# Setup GNU-alike installatin directories. Lua looks into "lib" on all systems,
+# not into "lib64" or "lib/x86_64-linux-gnu".
+set(CMAKE_INSTALL_LIBDIR "lib" CACHE PATH "Object code libraries (lib)")
 include (GNUInstallDirs)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR})
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/${CMAKE_INSTALL_LIBDIR})
@@ -112,14 +125,17 @@ message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 message(STATUS "C++ compiler flags: ${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${CMAKE_BUILD_TYPE_UC}}")
 
 # ------------------------------------------------------------------------------
-# wxLanesBridge core DLL
+# wxLanesBridge.dll or wxLanesBridge.so
 add_library(wxLanesBridge SHARED)
+set_target_properties(wxLanesBridge PROPERTIES PREFIX "")
 # setup lua include directory
-target_include_directories(wxLanesBridge PRIVATE ${LIBLUA_INCLUDEDIR} ${LIBLUA_INCLUDEDIR}/msvc)
+target_include_directories(wxLanesBridge PRIVATE ${LIBLUA_INCLUDEDIR})
 # plattform-independend sources
 target_sources(wxLanesBridge PRIVATE src/wxLanesBridge.cpp)
 # setup platform-specific sources, compile and linker options
 if(WIN32 AND NOT MinGW)
+  # wxWidgets is installed next to Lua, its setup.h is in include/msvc
+  target_include_directories(wxLanesBridge PRIVATE ${LIBLUA_INCLUDEDIR}/msvc)
   # Important definitions for DLL and symbol export
   target_compile_definitions(wxLanesBridge PRIVATE
     LUA_BUILD_AS_DLL LUA_LIB
@@ -132,14 +148,33 @@ if(WIN32 AND NOT MinGW)
     ${LIBLUA_LIBDIR}/vc_x64_lib
   )
   target_link_libraries(wxLanesBridge PRIVATE liblua wx wxbase32u)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # The bridge needs the library "base" only, so it does not depend on GTK.
+  find_package(wxWidgets REQUIRED COMPONENTS base)
+  message(STATUS "wxWidgets version     : ${wxWidgets_VERSION_STRING}")
+  message(STATUS "wxWidgets libraries   : ${wxWidgets_LIBRARIES}")
+  target_include_directories(wxLanesBridge SYSTEM PRIVATE ${wxWidgets_INCLUDE_DIRS})
+  target_compile_definitions(wxLanesBridge PRIVATE ${wxWidgets_DEFINITIONS})
+  target_compile_options(wxLanesBridge PRIVATE ${wxWidgets_CXX_FLAGS})
+  target_link_directories(wxLanesBridge PRIVATE ${wxWidgets_LIBRARY_DIRS})
+  # The Lua API comes from the interpreter that loads wxLanesBridge.so
+  target_link_libraries(wxLanesBridge PRIVATE ${wxWidgets_LIBRARIES} ${CMAKE_DL_LIBS})
+  # A static wxWidgets stays private, wx.so has a copy of its own.
+  target_link_options(wxLanesBridge PRIVATE "LINKER:--exclude-libs,ALL")
 else()
-  message(FATAL_ERROR "Not yet fully implemented.")
+  message(FATAL_ERROR "wxLanesBridge is not implemented for this platform.")
 endif()
 # Install
-install(TARGETS wxLanesBridge RUNTIME DESTINATION ${INSTALL_TOP_CDIR})
+install(TARGETS wxLanesBridge
+  RUNTIME DESTINATION ${INSTALL_TOP_CDIR}
+  LIBRARY DESTINATION ${INSTALL_TOP_CDIR}
+)
 
 # ------------------------------------------------------------------------------
-# Create docs with ldoc from CMAKE_INSTALL_PREFIX
+# Create docs with ldoc from CMAKE_INSTALL_PREFIX, on Windows only
+if(NOT WIN32)
+  return()
+endif()
 set(LDOC_EXE "${CMAKE_INSTALL_PREFIX}/bin/ldoc.exe")
 set(DOC_INST_DIR "${CMAKE_CURRENT_BINARY_DIR}/gen-docs")
 add_custom_target(docs

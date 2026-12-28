@@ -56,7 +56,10 @@ SOFTWARE.
 #include <string>
 #include <unordered_set>
 #include <lua.hpp>
-#include <wx/wx.h>
+// Only headers of the wxWidgets library "base". <wx/wx.h> refers to the GUI
+// libraries, too, which this module is not linked to.
+#include <wx/event.h>
+#include <wx/string.h>
 #include <wx/thread.h>
 #ifdef _WIN32
 #include <windows.h>

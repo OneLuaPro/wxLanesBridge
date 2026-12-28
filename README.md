@@ -87,9 +87,27 @@ The indices of the optional data table map to the corresponding event handler me
 
 A missing field arrives as an empty string or as 0. A field of the wrong type, a fraction or a number out of range is a Lua error.
 
+## Linux
+
+The module works on Linux with the same functions. Build it with CMake 3.23 or later and gcc or clang. It needs Lua from https://github.com/OneLuaPro/lua, in the example in `$HOME/lua-5.5`, and wxWidgets:
+
+```sh
+mkdir build && cd build
+cmake .. -DLUA_HINTS=$HOME/lua-5.5 -DCMAKE_INSTALL_PREFIX=$HOME/lua-5.5
+cmake --build .
+cmake --install .
+```
+
+Use the same wxWidgets as for wxLua. CMake asks the script `wx-config` for it:
+
+- **wxWidgets of the system** (e.g. the package `libwxgtk3.2-dev` of Debian and Ubuntu): nothing else to do. wxLua and the bridge share the same libraries.
+- **Another wxWidgets, shared or static**: add `-DwxWidgets_CONFIG_EXECUTABLE=<prefix>/bin/wx-config`. With static libraries, wxLua and the bridge each contain a copy of wxWidgets, as on Windows. The static libraries must be compiled as position-independent code. This is the default if wxWidgets is built with CMake, its `configure` script needs `CFLAGS=-fPIC CXXFLAGS=-fPIC`.
+
+The bridge itself uses only the base library of wxWidgets, not GTK. Call `wxLanesBridge.init()` in both cases, then a script runs on every system.
+
 ## Tests
 
-`lua test/test_wxLanesBridge.lua` checks the module together with wxLua and Lanes. It shows no window.
+`lua test/test_wxLanesBridge.lua` checks the module together with wxLua and Lanes. It shows no window, but on Linux it needs a display. Without one use `xvfb-run lua test/test_wxLanesBridge.lua`.
 
 ## Example
 
