@@ -54,6 +54,10 @@ local frame = wx.wxFrame(wx.NULL, wx.wxID_ANY, "My Frame")
 local ptr = bridge.getPointer(frame)
 ```
 
+Call the function in the GUI thread. The object must be able to receive events, as all windows, controls, menus and timers and the application `wx.wxGetApp()` can. Anything else is a Lua error: a file, a `wxBitmap`, an object which has already been destroyed.
+
+The bridge remembers the object until wxWidgets destroys it. Therefore, lanes may go on using the pointer after the user has closed the window, see below.
+
 ### Function `wxLanesBridge.postEvent()`
 
 This function sends an event to the specified wxWidgets object pointer. It requires the bridge to be initialized via `.init()` The optional data table allows passing additional information to the event handler in the GUI thread.
@@ -68,13 +72,24 @@ bridge.postEvent(objPtr, {
     i = 100, 
     l = os.time() 
 })
+
+-- Example: End the work when the user has closed the window
+if not bridge.postEvent(objPtr, { i = percent }) then return end
 ```
+
+The function returns `true` if the event has been posted and `false` if the target object does not exist any more. wxWidgets may create a new object at the address of a destroyed one. If `getPointer()` is called for the new object, too, the old pointer refers to it as well.
 
 The indices of the optional data table map to the corresponding event handler methods in the GUI thread:
 
-- string `data.s` maps to `event:GetString()` (UTF-8 supported)
-- integer `data.i` maps to `event:GetInt()` (standard command integer)
-- integer `data.l` maps to `event:GetExtraLong()` (useful for timestamps or 32-bit IDs).
+- string `data.s` maps to `event:GetString()`. The text is UTF-8. Bytes which are not valid UTF-8 arrive as U+FFFD (the replacement character), a NUL byte is an error.
+- integer `data.i` maps to `event:GetInt()`, 32 bit.
+- integer `data.l` maps to `event:GetExtraLong()`, 32 bit on Windows, 64 bit on 64-bit Linux. On Windows, `os.time()` fits until January 2038.
+
+A missing field arrives as an empty string or as 0. A field of the wrong type, a fraction or a number out of range is a Lua error.
+
+## Tests
+
+`lua test/test_wxLanesBridge.lua` checks the module together with wxLua and Lanes. It shows no window.
 
 ## Example
 
