@@ -1,24 +1,5 @@
-# MIT License
-#
-# Copyright (c) 2026 Kritzel Kratzel.
-#
-# Permission is hereby granted, free of charge, to any person obtaining a copy of
-# this software and associated documentation files (the "Software"), to deal in 
-# the Software without restriction, including without limitation the rights to 
-# use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-# the Software, and to permit persons to whom the Software is furnished to do so,
-# subject to the following conditions:
-#
-# The above copyright notice and this permission notice shall be included in all 
-# copies or substantial portions of the Software.
-#
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-# SOFTWARE.
+# Copyright (c) 2026 Kritzel Kratzel for OneLuaPro.
+# SPDX-License-Identifier: MIT
 #
 # ------------------------------------------------------------------------------
 # CMake for wxLanesBridge
@@ -80,8 +61,9 @@ if(NOT CMAKE_INSTALL_PREFIX)
 endif()
 
 # ------------------------------------------------------------------------------
-# Project defintion
-project(wxLanesBridge CXX)
+# Project definition. The version number also appears in wxLanesBridge._VERSION
+# and in wxLanesBridge.html.
+project(wxLanesBridge VERSION 1.1.0 LANGUAGES CXX)
 
 # ------------------------------------------------------------------------------
 # Other settings
@@ -132,6 +114,9 @@ set_target_properties(wxLanesBridge PROPERTIES PREFIX "")
 target_include_directories(wxLanesBridge PRIVATE ${LIBLUA_INCLUDEDIR})
 # plattform-independend sources
 target_sources(wxLanesBridge PRIVATE src/wxLanesBridge.cpp)
+target_compile_definitions(wxLanesBridge PRIVATE
+  WXLANESBRIDGE_VERSION=${PROJECT_VERSION}
+)
 # setup platform-specific sources, compile and linker options
 if(WIN32 AND NOT MinGW)
   # wxWidgets is installed next to Lua, its setup.h is in include/msvc
@@ -171,22 +156,28 @@ install(TARGETS wxLanesBridge
 )
 
 # ------------------------------------------------------------------------------
-# Create docs with ldoc from CMAKE_INSTALL_PREFIX, on Windows only
-if(NOT WIN32)
+# Create wxLanesBridge.html from README.md and install it
+find_program(PANDOC_EXECUTABLE pandoc DOC "Path to pandoc executable")
+if(NOT PANDOC_EXECUTABLE)
+  if(WIN32)
+    message(FATAL_ERROR "Pandoc not found, it is needed to create wxLanesBridge.html.")
+  endif()
+  message(STATUS "Pandoc not found, wxLanesBridge.html is not created.")
   return()
 endif()
-set(LDOC_EXE "${CMAKE_INSTALL_PREFIX}/bin/ldoc.exe")
-set(DOC_INST_DIR "${CMAKE_CURRENT_BINARY_DIR}/gen-docs")
-add_custom_target(docs
-  COMMENT "Generate documentation ..."
+set(DOC_HTML "${CMAKE_CURRENT_BINARY_DIR}/wxLanesBridge.html")
+add_custom_command(
+  OUTPUT "${DOC_HTML}"
+  COMMAND ${PANDOC_EXECUTABLE} README.md -f gfm -t html5 -s
+  --shift-heading-level-by=-1 --toc --toc-depth=2
+  --metadata lang=en "--metadata=date:Version ${PROJECT_VERSION}"
+  --embed-resources --css doc/wxLanesBridge.css -o "${DOC_HTML}"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+  "${CMAKE_CURRENT_SOURCE_DIR}/doc/wxLanesBridge.css"
+  "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-  COMMAND ${LDOC_EXE} . -d "${DOC_INST_DIR}"
+  COMMENT "Converting README.md to wxLanesBridge.html"
+  VERBATIM
 )
-add_dependencies(wxLanesBridge docs)
-
-# ------------------------------------------------------------------------------
-# Install 
-install(
-  DIRECTORY ${DOC_INST_DIR}/
-  DESTINATION ${INSTALL_DOCDIR}
-)
+add_custom_target(wxLanesBridge_doc ALL DEPENDS "${DOC_HTML}")
+install(FILES "${DOC_HTML}" DESTINATION ${INSTALL_DOCDIR})

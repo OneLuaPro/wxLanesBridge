@@ -1,54 +1,14 @@
 /*
-MIT License
+Copyright (c) 2026 Kritzel Kratzel for OneLuaPro.
+SPDX-License-Identifier: MIT
 
-Copyright (c) 2026 Kritzel Kratzel for OneLuaPro
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in 
-the Software without restriction, including without limitation the rights to 
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all 
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Events from the threads of Lua Lanes to the windows of wxLua. README.md describes
+the functions.
 */
 
-/**
- * @module wxLanesBridge
- *
- * Module for bridging wxLua and Lua Lanes.
- *
- * **COMPATIBILITY REQUIREMENT**
- * This module requires a custom-built version of wxLua. You must manually 
- * enable `wxThreadEvent` support in the following binding file:
- * `wxLua/bindings/wxwidgets/wxcore_event.i`
- *
- * Add this code to the file ...
- *
- *    class %delete wxThreadEvent : public wxEvent
- *    {
- *        %wxEventType wxEVT_THREAD
- *        wxThreadEvent(wxEventType eventType = wxEVT_THREAD, int id = wxID_ANY);
- *        long GetExtraLong();
- *        int GetInt();
- *        wxString GetString();
- *        void SetExtraLong(long extraLong);
- *        void SetInt(int intCommand);
- *        void SetString(const wxString &string);
- *    };
- *
- * ... and regenerate the bindings before building wxLua.
- * Without this modification, the GUI thread cannot process bridge events.
- */
+#ifndef WXLANESBRIDGE_VERSION
+#error "WXLANESBRIDGE_VERSION is set by CMakeLists.txt."
+#endif
 
 #include <atomic>
 #include <climits>
@@ -66,7 +26,10 @@ SOFTWARE.
 #else
 #include <dlfcn.h>
 #endif
-#define _VERSION "wxLanesBridge 1.0.1"
+
+// WXLANESBRIDGE_VERSION is a number without quotes, for example 1.1.0
+#define STRING(x) STRING_(x)
+#define STRING_(x) #x
 
 // A Lua error leaves a function with longjmp(). On Windows this runs the C++
 // destructors on the way, but the compiler assumes that C functions such as
@@ -138,35 +101,9 @@ static void pinLibrary() {
 #endif
 }
 
-/**
- * Initializes the wxLanesBridge module by setting the process-wide 
- * `wxThreadEvent` ID. 
- * 
- * This is a necessary requirement when both the wxLua and
- * wxLanesBridge DLLs are linked against a static version of the wxWidgets library.
- * In this configuration, each DLL maintains its own static wxWidgets instance.
- * 
- * Since wxWidgets' internal event IDs (declared via `wxDECLARE_EVENT()` and 
- * `wxDEFINE_EVENT()`) are generated dynamically at runtime using `wxNewEventType()`,
- * the integer values for constants like `wxEVT_THREAD` may differ between the two 
- * DLLs depending on the order of initialization.
- *
- * This function resolves the 
- * discrepancy by injecting the correct ID from the main GUI thread into the 
- * bridge's shared memory. It must be called once before any lane attempts 
- * to use the bridge, ideally immediately after the initial `require` statement, 
- * as shown in the usage example.
- * @function bridge.init
- * @tparam integer id The runtime-defined `wxEVT_THREAD` ID from wxLua.
- * @treturn table self The bridge module table to allow for method chaining.
- * @usage
- * -- In main GUI thread
- * local wx = require("wx")
- * local bridge = require("wxLanesBridge").init(wx.wxEVT_THREAD)
- *
- * -- In worker thread (static ID is already shared in process memory)
- * local bridge = require("wxLanesBridge")
- */
+// init(id): stores the number of wxEVT_THREAD in wxLua. wxWidgets assigns the
+// numbers of its events at runtime, so they differ if wxLua and this module each
+// contain a static copy of wxWidgets.
 static int init(lua_State* L) {
   lua_Integer id = luaL_checkinteger(L, 1);
   luaL_argcheck(L, id > 0 && id <= INT_MAX, 1, "not an event type");
@@ -177,27 +114,8 @@ static int init(lua_State* L) {
   return 1;
 }
 
-/**
- * Extracts the raw C++ memory address from a wxLua userdata object.
- *
- * This function is essential for cross-thread communication with Lua Lanes. 
- * Since complex wxLua userdata objects cannot be safely shared between threads 
- * (Lanes), this function converts them into 'lightuserdata' (a raw C pointer).
- * Call it in the GUI thread. The bridge remembers the object until wxWidgets
- * destroys it, so @{bridge.postEvent} never uses a pointer to a destroyed object.
- *
- * @function bridge.getPointer
- * @tparam userdata obj The wxLua object (e.g., a wxWindow, wxFrame, or wxButton). It must
- * be able to receive events, i.e. its class must be derived from wxEvtHandler.
- * @treturn lightuserdata The raw C++ pointer address.
- * @raise Throws an error if the bridge has not been initialized via @{bridge.init}, if obj is
- * something else or if it has already been destroyed.
- * @usage
- * -- Get a thread-safe pointer to pass into a Lane
- * local frame = wx.wxFrame(wx.NULL, wx.wxID_ANY, "My Frame")
- * local ptr = bridge.getPointer(frame)
- * -- The 'ptr' can now be safely passed as an argument to a lane function.
- */
+// getPointer(object): returns the address of the C++ object of a wxLua object.
+// Must be called in the main thread, because Bind() is not made for others.
 static int getPointer(lua_State* L) {
   if (s_defaultEventID == wxID_ANY) {
     // throw an error as early as possible if wxLanesBridge is not initalized
@@ -311,37 +229,7 @@ static lua_Integer getIntegerField(lua_State* L, const char* name,
   return value;
 }
 
-/**
- * Posts a wxThreadEvent to the main GUI thread.
- * 
- * This function sends an event to the specified wxWidgets object pointer. It requires 
- * the bridge to be initialized via @{bridge.init}. The optional data table allows passing 
- * additional information to the event handler in the GUI thread.
- *
- * @function bridge.postEvent
- * @tparam lightuserdata objPtr The pointer to the target wxLua object (received from the GUI thread).
- * @tparam[opt] table data Optional data table to populate the event fields:
- * @tparam[opt] string data.s Maps to `event:SetString()`. UTF-8 without NUL bytes, invalid bytes
- * arrive as U+FFFD (the replacement character).
- * @tparam[opt] integer data.i Maps to `event:SetInt()` (32 bit).
- * @tparam[opt] integer data.l Maps to `event:SetExtraLong()` (32 bit on Windows, 64 bit on 64-bit Linux).
- * @treturn boolean true if the event has been posted, false if the target object does not exist any more.
- * @raise Throws an error if Argument 1 is not lightuserdata, Argument 2 is not a table, if a field has
- * the wrong type or does not fit, or if the bridge has not been initialized.
- * @usage
- * -- Example: Sending a complex update from a worker lane
- * bridge.postEvent(objPtr, { 
- *     s = "Calculation finished", 
- *     i = 100, 
- *     l = os.time() 
- * })
- *
- * -- Example: Just triggering the event ("ringing the doorbell")
- * bridge.postEvent(objPtr)
- *
- * -- Example: End the work when the user has closed the window
- * if not bridge.postEvent(objPtr, { i = percent }) then return end
- */
+// postEvent(pointer [, data]): sends a wxThreadEvent, may be called in any thread
 static int postEvent(lua_State* L) {
   // Ensure the bridge was initialized
   if (s_defaultEventID == wxID_ANY) {
@@ -401,8 +289,8 @@ LUA_API int luaopen_wxLanesBridge(lua_State* L) {
   luaL_newlibtable(L, bridge_funcs);
   lua_pushvalue(L, -1);	// init() returns the module table
   luaL_setfuncs(L, bridge_funcs, 1);
-  lua_pushliteral(L,_VERSION);
-  lua_setfield(L,-2,"_VERSION");
+  lua_pushliteral(L, "wxLanesBridge " STRING(WXLANESBRIDGE_VERSION));
+  lua_setfield(L, -2, "_VERSION");
   return 1;
 }
 }
